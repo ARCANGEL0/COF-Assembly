@@ -1,7 +1,25 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>cry of fear</title><link rel="icon" href="data:,"></head>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>cry of fear</title><link rel="icon" href="data:,">
+<style>
+body,html{margin:0;padding:0;background:#000;color:#eee;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;height:100%;overflow:hidden}
+#overlay{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:10;background:#000}
+#overlay[hidden],#stage[hidden]{display:none!important}
+#overlay::before{content:"";position:absolute;inset:0;background:url('assets/cof-capsule_616x353.jpg') center/cover no-repeat;opacity:.35;filter:blur(2px) brightness(.6)}
+#overlay::after{content:"";position:absolute;inset:0;background:radial-gradient(60% 60% at 50% 45%,transparent,#000 85%)}
+#overlay>*{position:relative;z-index:1}
+.cof-logo{width:min(460px,80vw);border:1px solid #222;border-radius:6px;box-shadow:0 10px 40px rgba(0,0,0,.8)}
+#play{margin-top:22px;padding:10px 30px;font-size:1rem;background:#8b0000;color:#fff;border:none;border-radius:4px;cursor:pointer}
+#play:hover{background:#a00000}
+#progress{width:min(420px,84vw);height:16px;background:#160b0b;border:1px solid #3a1515;border-radius:9px;overflow:hidden;margin-top:22px}
+#progress-bar{width:0%;height:100%;background:linear-gradient(90deg,#5e0000,#b00000);transition:width 80ms}
+#status{margin-top:12px;font-size:.9rem;color:#c9b8b8;min-height:1.2rem;letter-spacing:.5px}
+#tip{position:absolute;bottom:18px;font-size:.85rem;color:#c4b0b0;letter-spacing:.4px}
+#stage{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;z-index:0}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;object-fit:fill;background:black}
+</style>
+</head>
 <body>
-<div id="overlay"><h1>cry of fear</h1><button id="play">Play</button><p id="status" hidden></p></div>
+<div id="overlay"><img class="cof-logo" src="assets/cof-header.jpg" alt="Cry of Fear"><button id="play" hidden></button><div id="progress"><div id="progress-bar"></div></div><p id="status">LOADING...</p><p id="tip">first load downloads ~4.8 GB · later visits load from cache</p></div>
 <div id="stage" hidden><canvas id="canvas" width="1280" height="720" tabindex="0"></canvas></div>
 <script src="cof.js"></script>
 <script>
@@ -26,6 +44,7 @@
   async function downloadSplitAssets(setStatus) {
     const nativeFetch = window.fetch.bind(window);
     const controller = new AbortController();
+    const assetCache = ('caches' in window) ? await caches.open('cof-assets-v1') : null;
     const assets = SPLIT_ASSETS.map(([name, size, type]) => ({
       url: new URL(name, document.baseURI).href,
       type,
@@ -42,11 +61,25 @@
     const mb = bytes => (bytes / 1048576).toFixed(2);
     const totalMB = mb(total);
     let loaded = 0, next = 0, lastUpdate = 0;
-    const report = () => setStatus(`LOADING... ${mb(loaded)} MB / ${totalMB} MB`);
+    const report = () => { setStatus(`LOADING... ${mb(loaded)} MB / ${totalMB} MB`); const bar = $('progress-bar'); if (bar) bar.style.width = (loaded / total * 100).toFixed(1) + '%'; };
 
     async function readPart(task) {
-      const response = await nativeFetch(task.url, {signal: controller.signal});
       const name = task.url.slice(task.url.lastIndexOf('/') + 1);
+      if (assetCache) {
+        try {
+          const hit = await assetCache.match(task.url);
+          if (hit) {
+            const blob = await hit.blob();
+            if (blob.size === task.size) {
+              task.asset.parts[task.index] = blob;
+              loaded += blob.size;
+              report();
+              return;
+            }
+          }
+        } catch (e) {}
+      }
+      const response = await nativeFetch(task.url, {signal: controller.signal});
       if (!response.ok) throw new Error(`${name} returned HTTP ${response.status}`);
 
       // Let the browser store each Blob while counting bytes from the same transfer.
@@ -68,11 +101,12 @@
         throw new Error(`${name} is ${part.size} bytes, expected ${task.size}`);
       }
       task.asset.parts[task.index] = part;
+      if (assetCache) assetCache.put(task.url, new Response(part, {headers: {'Content-Type': task.asset.type}})).catch(() => {});
     }
 
     report();
     try {
-      await Promise.all(Array.from({length: 3}, async () => {
+      await Promise.all(Array.from({length: 6}, async () => {
         while (!controller.signal.aborted && next < tasks.length) await readPart(tasks[next++]);
       }));
     } catch (error) {
@@ -318,6 +352,8 @@ document.addEventListener('pointerlockchange',()=>{
       M.programList = (await fetch('programs.txt').then(r => r.ok ? r.text() : '').catch(() => '')) + (localStorage.getItem('cofProgs') || '');
       await downloadSplitAssets(status);
       await audioReady;
+      $('overlay').hidden = true;
+      $('stage').hidden = false;
       Cof(M).catch(e => { status('Failed to start: ' + e); console.error(e); });
     } catch (e) {
       status('Loading failed: ' + e.message);
@@ -326,7 +362,7 @@ document.addEventListener('pointerlockchange',()=>{
     }
     canvas.focus();
   };
-  if (q.has('autostart')) $('play').onclick();
+  if ('Suspending' in WebAssembly) $('play').click();
 })();
 </script>
 </body></html>
